@@ -1,128 +1,63 @@
 # Agent Daily Review
 
-每天睡前，自动扫一遍你当天用过的 Codex / Claude Code 会话，告诉你：今天到底干了什么，哪些是有效产出，哪些是在转圈。
+一天开了十几个 Codex 和 Claude Code 会话，收工时很容易记住最费劲的那一个。可它最后解决了什么？有没有一段很短的对话，反倒帮你排除了一个错误方向？
 
-生成一份 HTML 报告，可以发到 Telegram，也可以本地看。
+Agent Daily Review 把当天的本地会话整理成一份 HTML 日报。你可以对照最初的请求、过程中说过的话和最后的结果，挑一两处值得回看的转折。
 
-## 它回答什么问题
+## 先在本地看一天
 
-不是 token 用量统计，不是 API 调用计数。是更实在的东西：
-
-- 今天通过 vibe coding 实际推进了什么？
-- 哪些会话产出了真正的代码/文档？
-- 哪些会话只是在兜圈子、跑题、或者注意力分散？
-- 哪里是我用错了 Agent？哪里是 Agent 自己答得不好？
-- 明天最该改掉的一个习惯是什么？
-
-## 工作原理
-
-```
-你设定的目标
-     |
-     v
-当天实际会话活动
-     |
-     v
-最终着陆点
-     |
-     ├── 和目标一致     → 有效产出
-     ├── 夹杂副话题     → 会话卫生警告
-     └── 完全偏离       → 漂移 / 边界失守
-```
-
-核心判断逻辑：
-
-- 一个会话应该只做一件事
-- 多个主题挤进同一个会话 = 工作流异味
-- 会话归属看活动时间，不看创建时间
-- 短会话如果消耗了注意力或改变了方向，一样计入
-
-## 你会得到什么
-
-| 产物 | 说明 |
-|------|------|
-| `report.html` | 可读的每日复盘报告 |
-| `report.json` | 机器可读版本，方便二次加工 |
-| Telegram 推送 | 完整 HTML 直接发到手机（可选） |
-| 定时任务 | 每晚 23:30 自动跑（可选） |
-| Codex Skill | 装好就能手动触发预览或重跑 |
-
-## 快速上手
+需要 Node.js 18+ 和本机已有的 Codex 或 Claude Code 日志。在仓库根目录运行下面两条命令，日期换成你实际使用过助手的一天。省略 `--date` 会分析今天。
 
 ```bash
 npm install
-cp agent-daily-review.example.json agent-daily-review.local.json
-# 编辑配置：至少填 homeDir 和 outRoot
+npm run daily -- --analysis-mode heuristic --date 2026-03-24
 ```
 
-跑一天试试：
+打开终端里 `HTML_PATH` 指向的 `report.html`。想自己分析数据，可以读旁边的 `report.json`。默认输出目录是 `work/agent-daily-review/<日期>/`。这条命令只用规则分析，不向 Telegram 发送报告。
+
+如果显示 `SESSIONS=0`，先查 `~/.codex/sessions` 和 `~/.claude/projects`。日志在另一个主目录时，用 `--home-dir` 指向那个目录。
+
+## 怎么读这份日报
+
+假设昨天开的会话今天又聊了三轮，原本想修一个导出错误，后来花了一小时改样式。报告按上海时间（`Asia/Shanghai`）只统计今天的活动，在附录标出“跨天续用”，也可能提醒你偏离了原任务。
+
+这时候值得回头看一句话。是你决定先改样式，还是助手把排错带偏了？工具按“一个会话通常有一个主要目标”来判断，主动换方向也可能被标出来。
+
+| 分析模式 | 使用场景 |
+| --- | --- |
+| `heuristic` | 用本地规则分析，适合先试跑或固定每晚运行 |
+| `auto` | 先按规则分析，再选择部分会话交给模型补读 |
+| `compact-first` | 优先用模型梳理重点会话，长日志可能更耗时 |
+
+后两种模式可能通过配置的模型服务处理会话内容。报告和本地缓存（默认在 `~/.agent-daily-review/`）也可能包含对话片段、路径和项目信息。
+
+## 可选的 Telegram 和定时任务
+
+从[示例配置](agent-daily-review.example.json)复制一份，填写 `homeDir` 和夜间任务的输出根目录 `outRoot`。
 
 ```bash
-npm run daily -- --config ./agent-daily-review.local.json --date 2026-03-24
+cp agent-daily-review.example.json agent-daily-review.local.json
+npm run nightly -- --config ./agent-daily-review.local.json --skip-send
 ```
 
-不发 Telegram，只看本地：
+用自己的 Telegram 机器人时，在本地配置里填写 `telegram.botToken` 和 `telegram.chatId`，不要提交密钥。也支持已有的 cc-connect 会话绑定和直接传入 `--bot-token`、`--chat-id`。
 
 ```bash
 npm run nightly -- --config ./agent-daily-review.local.json --dry-run
 ```
 
-## 定时任务
+`--skip-send` 只生成文件。`--dry-run` 还会检查投递目标。确认接收方和报告内容后，去掉 `--dry-run` 才会尝试发送完整 HTML。遇到 `SEND=blocked_by_quality_gate` 时，先查看 JSON 中的 `qualityGate.issues`。
 
-装上以后每晚自动跑：
-
-```bash
-npm run install-cron -- --config "$(pwd)/agent-daily-review.local.json"
-```
-
-卸载：
+需要每天自动投递时，在有 Bash 和 cron 的环境中安装任务。默认计划为上海时间 23:30，实际执行时间取决于 cron 对 `CRON_TZ` 的支持。
 
 ```bash
-npm run install-cron -- --remove
+npm run install-cron -- --config "$(pwd)/agent-daily-review.local.json" --session daily_review
 ```
 
-## 三种分析模式
+上例使用配置中的直连机器人。若依赖 cc-connect，请把 `daily_review` 换成实际绑定的会话名。移除任务用 `npm run install-cron -- --remove`。
 
-| 模式 | 特点 | 适合场景 |
-|------|------|----------|
-| `heuristic` | 纯规则，快且稳 | 每晚 cron 自动跑 |
-| `auto` | 规则优先，必要时语义补充 | 日常使用 |
-| `compact-first` | 语义阅读为主 | 长会话深度分析 |
+## 继续阅读
 
-## Telegram 推送
+[Codex skill](skills/agent-daily-review/SKILL.md) · [命令和配置](scripts/agent-daily-review/README.md) · [分析逻辑](src/utils/agent-daily-report.js) · [Telegram 发送脚本](scripts/telegram/send-daily-html-report.js) · [MIT](LICENSE)
 
-三种投递方式：
-
-- **direct**：命令行传 `--bot-token` 和 `--chat-id`
-- **config**：写在 JSON 配置里
-- **cc-connect**：复用已有的会话级 Telegram 通道
-
-## 时区处理
-
-按 `Asia/Shanghai` 自然日切片：
-
-- 昨天创建但今天又用了的会话 → 算今天的
-- 只统计今天的活动部分
-- 跨天会话在附录里标注为 `跨天续用`
-
-## 项目结构
-
-```
-src/utils/                  核心分析逻辑
-scripts/agent-daily-review/ CLI 入口和 cron 工具
-scripts/telegram/           Telegram HTML 发送
-skills/agent-daily-review/  打包好的 Codex Skill
-tests/                      测试套件
-```
-
-## 测试
-
-```bash
-npm test
-```
-
-覆盖：日切片、跨天处理、短会话、混合话题检测、HTML 渲染、dry-run、Telegram dry-run、cron 安装。
-
-## License
-
-MIT
+在仓库根目录运行 `npm test`，覆盖跨天会话、报告生成、投递检查和 cron 安装等用例。
